@@ -1,0 +1,6 @@
+# Frozen statements and the trusted gate need a maintainer's review.
+/statements.lock   @pjdurden
+/Check.lean        @pjdurden
+/scripts/          @pjdurden
+/.github/          @pjdurden
+/Problems/**/Statement.lean  @pjdurden

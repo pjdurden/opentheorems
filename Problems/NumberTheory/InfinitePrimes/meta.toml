@@ -1,0 +1,6 @@
+title = "Infinitely many primes"
+area = "Number theory"
+source = "Euclid, Elements IX.20"
+issue = 0
+solved_by = "Euclid (Lean: Mathlib `Nat.exists_infinite_primes`)"
+informal = "For every natural number n there is a prime p with n <= p."

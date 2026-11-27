@@ -1,0 +1,56 @@
+name: claim
+on:
+  issue_comment: {types: [created]}
+  schedule: [{cron: "17 6 * * *"}]
+permissions: {issues: write, pull-requests: read}
+env: {CLAIM_DAYS: "14"}
+jobs:
+  claim:
+    if: github.event_name == 'issue_comment' && !github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const body = context.payload.comment.body.trim();
+            const user = context.payload.comment.user.login;
+            const issue = context.payload.issue;
+            const labels = issue.labels.map(l => l.name);
+            const p = {owner: context.repo.owner, repo: context.repo.repo, issue_number: issue.number};
+            const say = b => github.rest.issues.createComment({...p, body: b});
+            if (body === '/claim') {
+              if (issue.assignees.length) return say(`@${user} already claimed by @${issue.assignees[0].login}.`);
+              if (!labels.includes('open') && !labels.includes('needs-formalization'))
+                return say(`Only issues labelled \`open\` (solve) or \`needs-formalization\` can be claimed.`);
+              await github.rest.issues.addAssignees({...p, assignees: [user]});
+              await github.rest.issues.addLabels({...p, labels: ['claimed']});
+              return say(`@${user} it's yours for ${process.env.CLAIM_DAYS} days. Open a PR that says \`Closes #${issue.number}\`; the claim lasts while the PR is open. \`/unclaim\` to release.`);
+            }
+            if (body === '/unclaim' && issue.assignees.some(a => a.login === user)) {
+              await github.rest.issues.removeAssignees({...p, assignees: [user]});
+              await github.rest.issues.removeLabel({...p, name: 'claimed'}).catch(() => {});
+              return say(`Released. Anyone can \`/claim\` it now.`);
+            }
+  expire:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const {owner, repo} = context.repo;
+            const days = +process.env.CLAIM_DAYS, now = Date.now();
+            const issues = await github.paginate(github.rest.issues.listForRepo, {owner, repo, state: 'open', labels: 'claimed'});
+            const prs = await github.paginate(github.rest.pulls.list, {owner, repo, state: 'open'});
+            for (const i of issues) {
+              if (i.pull_request) continue;
+              if (prs.some(pr => (pr.body || '').includes(`#${i.number}`))) continue;
+              const ev = await github.paginate(github.rest.issues.listEvents, {owner, repo, issue_number: i.number});
+              const last = ev.filter(e => e.event === 'assigned').pop();
+              if (!last || now - new Date(last.created_at) < days * 864e5) continue;
+              const who = i.assignees.map(a => a.login);
+              await github.rest.issues.removeAssignees({owner, repo, issue_number: i.number, assignees: who});
+              await github.rest.issues.removeLabel({owner, repo, issue_number: i.number, name: 'claimed'}).catch(() => {});
+              await github.rest.issues.createComment({owner, repo, issue_number: i.number,
+                body: `Claim by @${who.join(', @')} expired after ${days} days with no PR. Open for anyone to \`/claim\`.`});
+            }

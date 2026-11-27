@@ -1,0 +1,30 @@
+name: Submit a problem
+description: Propose a maths problem to be stated in Lean and solved.
+title: "[problem] "
+labels: ["needs-formalization"]
+body:
+  - type: input
+    id: title
+    attributes: {label: Short name, placeholder: "Goldbach's conjecture"}
+    validations: {required: true}
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Number theory, Combinatorics, Algebra, Analysis, Geometry, Logic, Graph theory, Other]
+    validations: {required: true}
+  - type: textarea
+    id: informal
+    attributes: {label: Statement (plain English or LaTeX), description: Precise enough that two people would formalize it the same way.}
+    validations: {required: true}
+  - type: input
+    id: source
+    attributes: {label: Source, description: "Paper, book, website, or 'original'."}
+    validations: {required: true}
+  - type: dropdown
+    id: status
+    attributes: {label: Known status, options: [Open research problem, Known result (has a published proof), Exercise level, Unsure]}
+    validations: {required: true}
+  - type: textarea
+    id: lean
+    attributes: {label: Proposed Lean statement (optional), render: lean}
