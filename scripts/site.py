@@ -2,7 +2,7 @@
 import html, shutil
 from problems import ROOT, problems
 
-REPO = "https://github.com/pjdurden/pequalnp"
+REPO = "https://github.com/pjdurden/opentheorems"
 OUT = ROOT / "_site"
 CSS = """body{font:16px/1.5 system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem;color:#222}
 a{color:#1a5fb4}table{border-collapse:collapse;width:100%}td,th{padding:.4rem .6rem;border-bottom:1px solid #ddd;text-align:left}
@@ -34,11 +34,11 @@ def main():
         (OUT / "p" / f"{p['slug']}.html").write_text(page(title, "".join(body)))
         rows.append(f"<tr><td><a href=p/{p['slug']}.html>{html.escape(title)}</a></td><td>{html.escape(m.get('area', ''))}</td><td class={status}>{status}</td></tr>")
     solved = sum(p["solved"] for p in probs)
-    idx = (f"<h1>pequalnp</h1><p>Maths problems stated in Lean. {solved} solved, {len(probs) - solved} open. "
+    idx = (f"<h1>opentheorems</h1><p>Maths problems stated in Lean. {solved} solved, {len(probs) - solved} open. "
            f"Every solution is checked by the Lean kernel in CI.</p>"
            f"<p><a href={REPO}/issues/new/choose>Submit a problem</a> · <a href={REPO}/blob/main/CONTRIBUTING.md>How to contribute</a></p>"
            f"<table><tr><th>Problem</th><th>Area</th><th>Status</th></tr>{''.join(rows)}</table>")
-    (OUT / "index.html").write_text(page("pequalnp", idx))
+    (OUT / "index.html").write_text(page("opentheorems", idx))
     print(f"site: {len(probs)} problems -> {OUT}")
 
 if __name__ == "__main__":

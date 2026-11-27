@@ -27,7 +27,7 @@ def problems():
             "slug": slug,
             "dir": d,
             "module": ".".join(d.relative_to(ROOT).parts),
-            "namespace": f"PequalNP.{slug}",
+            "namespace": f"OpenTheorems.{slug}",
             "solved": (d / "Proof.lean").exists(),
             "meta": meta,
         }

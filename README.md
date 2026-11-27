@@ -1,6 +1,8 @@
-# pequalnp
+# opentheorems
 
 Maths problems, stated in Lean 4, with machine-checked solutions.
+
+Inspired by the open, kernel-checked workflow of [pequalnp.com](https://pequalnp.com), generalised from one problem to any.
 
 - **Browse** solved and open problems on the site (built from this repo on every merge).
 - **Submit** a problem with the [issue form](../../issues/new/choose).
@@ -14,8 +16,8 @@ frozen statement's type and uses no axioms beyond `propext`, `Classical.choice` 
 
 ```
 Problems/<Area>/<Slug>/
-  Statement.lean   def PequalNP.<Slug>.Statement : Prop      (frozen once merged)
-  Proof.lean       theorem PequalNP.<Slug>.main : Statement   (absent = open)
+  Statement.lean   def OpenTheorems.<Slug>.Statement : Prop      (frozen once merged)
+  Proof.lean       theorem OpenTheorems.<Slug>.main : Statement   (absent = open)
   meta.toml        title, area, source, informal statement, solver credit
 statements.lock    sha256 of every frozen statement
 Check.lean         the trusted kernel gate

@@ -1,4 +1,4 @@
-name = "pequalnp"
+name = "opentheorems"
 defaultTargets = ["Problems"]
 
 [[require]]

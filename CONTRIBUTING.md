@@ -10,9 +10,9 @@ Open an issue with the "Submit a problem" form. It gets the `needs-formalization
 2. Add `Problems/<Area>/<Slug>/Statement.lean`:
    ```lean
    import Mathlib
-   namespace PequalNP.<Slug>
+   namespace OpenTheorems.<Slug>
    def Statement : Prop := ...
-   end PequalNP.<Slug>
+   end OpenTheorems.<Slug>
    ```
    and `meta.toml` (copy an existing one).
 3. Run `python3 scripts/check.py --update-lock` and commit `statements.lock`.
@@ -25,9 +25,9 @@ Open an issue with the "Submit a problem" form. It gets the `needs-formalization
 2. Add `Problems/<Area>/<Slug>/Proof.lean`:
    ```lean
    import Problems.<Area>.<Slug>.Statement
-   namespace PequalNP.<Slug>
+   namespace OpenTheorems.<Slug>
    theorem main : Statement := ...
-   end PequalNP.<Slug>
+   end OpenTheorems.<Slug>
    ```
    and put your name in `solved_by` in `meta.toml`. Helper lemmas may live in `Proof.lean`.
 3. Do not touch `Statement.lean` or `statements.lock`; CI rejects a proof PR that does.

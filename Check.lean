@@ -1,5 +1,5 @@
 /- Trusted gate. usage: lake env lean --run Check.lean <Module.Prefix> <Namespace>
-   e.g. Problems.NumberTheory.Goldbach PequalNP.Goldbach
+   e.g. Problems.NumberTheory.Goldbach OpenTheorems.Goldbach
 Imports the compiled Statement/Proof modules without running their code and inspects
 kernel terms, so nothing a contributor writes can change the verdict. -/
 import Lean

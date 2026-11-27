@@ -7,7 +7,7 @@ Pull problems from other collections and put them in this repo's format
 (`Statement.lean` + `meta.toml`, with `Proof.lean` where one already exists):
 
 - **google-deepmind/formal-conjectures**: open conjectures already stated in Lean, tagged by status.
-  Mostly a mechanical rewrite into `PequalNP.<Slug>.Statement`.
+  Mostly a mechanical rewrite into `OpenTheorems.<Slug>.Statement`.
 - **Terence Tao's projects**: Equational Theories Project results, and Erdős problems
   (erdosproblems.com) that link to Lean statements.
 
