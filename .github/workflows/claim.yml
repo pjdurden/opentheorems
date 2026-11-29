@@ -24,12 +24,19 @@ jobs:
                 return say(`Only issues labelled \`open\` (solve) or \`needs-formalization\` can be claimed.`);
               await github.rest.issues.addAssignees({...p, assignees: [user]});
               await github.rest.issues.addLabels({...p, labels: ['claimed']});
-              return say(`@${user} it's yours for ${process.env.CLAIM_DAYS} days. Open a PR that says \`Closes #${issue.number}\`; the claim lasts while the PR is open. \`/unclaim\` to release.`);
+              return say(`@${user} it's yours for ${process.env.CLAIM_DAYS} days. Open a PR that says \`Closes #${issue.number}\`; the claim lasts while the PR is open. \`/unclaim <reason>\` to release; reasons: statement_seems_false, hypothesis_too_weak, missing_lemma, out_of_time, other.`);
             }
-            if (body === '/unclaim' && issue.assignees.some(a => a.login === user)) {
+            const m = body.match(/^\/unclaim(?:\s+([a-z_]+))?$/);
+            if (m && issue.assignees.some(a => a.login === user)) {
+              const reasons = ['statement_seems_false', 'hypothesis_too_weak', 'missing_lemma', 'out_of_time', 'other'];
+              const reason = m[1] || 'other';
+              if (!reasons.includes(reason)) return say(`Unknown reason \`${reason}\`. Use one of: ${reasons.map(r => '`' + r + '`').join(', ')}.`);
               await github.rest.issues.removeAssignees({...p, assignees: [user]});
               await github.rest.issues.removeLabel({...p, name: 'claimed'}).catch(() => {});
-              return say(`Released. Anyone can \`/claim\` it now.`);
+              // a statement someone thinks is false or too weak is a signal for maintainers
+              if (reason === 'statement_seems_false' || reason === 'hypothesis_too_weak')
+                await github.rest.issues.addLabels({...p, labels: [reason.replace(/_/g, '-')]});
+              return say(`Released (${reason}). Anyone can \`/claim\` it now.`);
             }
   expire:
     if: github.event_name == 'schedule'

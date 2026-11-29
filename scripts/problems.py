@@ -1,5 +1,5 @@
 """Shared helpers: discover problems and their status from the file tree."""
-import hashlib, json, pathlib
+import hashlib, json, pathlib, subprocess
 
 try:
     import tomllib
@@ -21,16 +21,28 @@ LOCK = ROOT / "statements.lock"
 def problems():
     for stmt in sorted(PROBLEMS.glob("*/*/Statement.lean")):
         d = stmt.parent
-        slug = d.name
         meta = load_meta((d / "meta.toml").read_text()) if (d / "meta.toml").exists() else {}
+        kind = "proof" if (d / "Proof.lean").exists() else "disproof" if (d / "Disproof.lean").exists() else None
         yield {
-            "slug": slug,
+            "slug": d.name,
+            "area": d.parent.name,
             "dir": d,
             "module": ".".join(d.relative_to(ROOT).parts),
-            "namespace": f"OpenTheorems.{slug}",
-            "solved": (d / "Proof.lean").exists(),
+            "kind": kind,                       # None = open
+            "status": {"proof": "solved", "disproof": "disproved", None: "open"}[kind],
             "meta": meta,
         }
+
+
+def solver(p):
+    """Who closed the problem: meta.toml's solved_by, else the git author who added the file."""
+    if p["meta"].get("solved_by"):
+        return p["meta"]["solved_by"]
+    f = p["dir"] / ("Proof.lean" if p["kind"] == "proof" else "Disproof.lean")
+    r = subprocess.run(["git", "log", "--diff-filter=A", "--format=%an", "--", str(f)],
+                       cwd=ROOT, capture_output=True, text=True)
+    names = r.stdout.split("\n")
+    return names[-2] if len(names) > 1 else "unknown"
 
 
 def sha(path):

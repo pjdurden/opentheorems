@@ -1,0 +1,20 @@
+# BUILD: maintainers' own changes (statements, checker, scripts) and every push to main.
+# Not the verdict for an outside solution: that is verify.yml, which runs from main only.
+# A solution PR (only Proof.lean / Disproof.lean files) skips this workflow.
+name: build
+on:
+  pull_request:
+    paths-ignore: ["Problems/**/Proof.lean", "Problems/**/Disproof.lean"]
+  push: {branches: [main]}
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Guard tests (no Lean needed)
+        run: python3 tests/test_guard.py
+      - uses: leanprover/lean-action@v1   # elan, the Mathlib cache, lake build
+      - name: Frozen statements, statement rules, and every merged proof re-checked
+        run: python3 scripts/check.py

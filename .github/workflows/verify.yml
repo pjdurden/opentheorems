@@ -1,0 +1,223 @@
+# VERIFY: the check whose verdict counts for a solution PR (one added Proof.lean or Disproof.lean).
+#
+# pull_request_target runs THIS file, the guard and the checker as they are on main: a pull
+# request cannot change what judges it. The rule behind every step: the only thing taken from the
+# pull request is the bytes of one Lean file. The fork is never checked out. Nothing of it runs,
+# except that Lean compiles that one file, and a Lean file can run code while it compiles, so that
+# compile is treated as hostile:
+#   - the guard (scripts/guard.py) refuses the commands that run code at compile time;
+#   - the compile runs in bubblewrap as a separate account: read-only filesystem except one
+#     output folder, no network, own process table; its output must be exactly one .olean;
+#     every later step uses only /usr/bin and /bin;
+#   - the checker (Check.lean) sends every declaration to the kernel again before it judges.
+# Design credit: the pequalnp.com checker (open-goat/pequalnp-proofs, Apache-2.0).
+name: verify
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: verify-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions: {contents: read, pull-requests: read}
+    outputs:
+      kind: ${{ steps.guard.outputs.kind }}
+      verdict: ${{ steps.judge.outputs.verdict }}
+    env:
+      # Values from the event go through env, never pasted into a script.
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      ELAN_VERSION: v4.4.0
+      ELAN_SHA256: 0e8250aa2be86c7af929ade68db617af9edc8b9ccf6eaf5ece228250d0d032e2
+    steps:
+      - name: Main branch only (never the pull request's code)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Fetch the one file as data, and guard it
+        id: guard
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]{1,7}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]
+          mkdir -p "$RUNNER_TEMP/in"; IN="$RUNNER_TEMP/in"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" | jq -s 'add' > "$IN/files.json"
+          path=$(jq -r 'if length == 1 then .[0].filename else "" end' "$IN/files.json")
+          if [[ "$path" =~ ^Problems/[A-Za-z0-9]+/[A-Za-z0-9]+/(Proof|Disproof)\.lean$ ]]; then
+            gh api "repos/$HEAD_REPO/contents/$path?ref=$HEAD_SHA" > "$IN/contents.json"
+          else echo '{}' > "$IN/contents.json"; fi
+          set +e
+          python3 scripts/guard.py pr "$IN/files.json" "$IN/contents.json" "$IN/judged.lean" > "$IN/guard.txt"
+          code=$?; set -e
+          cat "$IN/guard.txt"
+          if [[ $code -ne 0 ]] || ! tail -1 "$IN/guard.txt" | grep -qE '^GUARD OK: (pr|none)$'; then
+            { echo "kind=refused"; } >> "$GITHUB_OUTPUT"
+            grep '^REFUSED: ' "$IN/guard.txt" | head -21 > "$IN/verdict.txt" || echo "REFUSED: guard failed" > "$IN/verdict.txt"
+            exit 0
+          fi
+          for k in AREA SLUG KIND; do
+            v=$(grep -E "^$k=" "$IN/guard.txt" | head -1 | cut -d= -f2 || true)
+            echo "$(echo $k | tr A-Z a-z)=$v" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Install the pinned elan (hash checked before it runs)
+        if: steps.guard.outputs.kind == 'proof' || steps.guard.outputs.kind == 'disproof'
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          curl -sSfL --retry 4 -o "$d/elan.tar.gz" "https://github.com/leanprover/elan/releases/download/$ELAN_VERSION/elan-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$ELAN_SHA256  $d/elan.tar.gz" | sha256sum -c -
+          tar -xzf "$d/elan.tar.gz" -C "$d"
+          "$d/elan-init" -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Build the base (Mathlib cache + the problem's statement), before any outside code
+        if: steps.guard.outputs.kind == 'proof' || steps.guard.outputs.kind == 'disproof'
+        env: {AREA: "${{ steps.guard.outputs.area }}", SLUG: "${{ steps.guard.outputs.slug }}"}
+        run: |
+          set -euo pipefail
+          [[ "$AREA" =~ ^[A-Z][A-Za-z0-9]*$ && "$SLUG" =~ ^[A-Z][A-Za-z0-9]*$ ]]
+          sudo apt-get install -y -qq bubblewrap >/dev/null
+          lake exe cache get
+          lake build "Problems.$AREA.$SLUG.Statement"
+          python3 scripts/check.py --lock-only
+          lake env printenv LEAN_PATH > "$RUNNER_TEMP/in/lean_path"
+          echo "LEAN_BIN=$(lake env which lean)" >> "$GITHUB_ENV"
+
+      - name: Swap (the checker loads Mathlib twice)
+        if: steps.guard.outputs.kind == 'proof' || steps.guard.outputs.kind == 'disproof'
+        run: |
+          sudo swapoff -a || true
+          sudo fallocate -l 10G /swapfile2 && sudo chmod 600 /swapfile2 && sudo mkswap /swapfile2 && sudo swapon /swapfile2
+          free -g
+
+      - name: Compile the judged file in a sandbox (read-only system, no network, own folder only)
+        if: steps.guard.outputs.kind == 'proof' || steps.guard.outputs.kind == 'disproof'
+        env: {AREA: "${{ steps.guard.outputs.area }}", SLUG: "${{ steps.guard.outputs.slug }}", KIND: "${{ steps.guard.outputs.kind }}"}
+        run: |
+          set -euo pipefail
+          export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+          FILE=$([[ "$KIND" == proof ]] && echo Proof || echo Disproof)
+          J=/opt/judge; LEAF="$J/out/Problems/$AREA/$SLUG"; IN="$RUNNER_TEMP/in"
+          sudo rm -rf $J
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin judge 2>/dev/null || true
+          sudo mkdir -p "$J/src/Problems/$AREA/$SLUG" "$LEAF"
+          sudo cp "$IN/judged.lean" "$J/src/Problems/$AREA/$SLUG/$FILE.lean"
+          sudo chown -R root:root $J && sudo chmod -R a+rX,go-w $J
+          sudo chown judge:judge "$LEAF"          # the one leaf folder, nothing above it
+          # the sandboxed account must READ the toolchain and the base build
+          for d in "$HOME" "$HOME/work" "$GITHUB_WORKSPACE/.." "$GITHUB_WORKSPACE"; do sudo chmod o+x "$d"; done
+          sudo chmod -R o+rX,o-w "$HOME/.elan" "$GITHUB_WORKSPACE/.lake"
+          # bubblewrap as root: the whole filesystem read-only except LEAF, a throwaway /tmp, no
+          # network, its own process table (every process dies with it), then drop to `judge`.
+          set +e
+          sudo bwrap --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --bind "$LEAF" "$LEAF" \
+            --unshare-net --unshare-pid --unshare-ipc --unshare-uts --die-with-parent --new-session \
+            --cap-add CAP_SETUID --cap-add CAP_SETGID -- \
+            /usr/bin/setpriv --reuid=judge --regid=judge --clear-groups --no-new-privs --inh-caps=-all \
+            /usr/bin/env -i PATH=/usr/bin:/bin HOME=/tmp LEAN_PATH="$(cat $IN/lean_path)" \
+            /usr/bin/timeout -k 10 1500 "$LEAN_BIN" -R "$J/src" -o "$LEAF/$FILE.olean" \
+            "$J/src/Problems/$AREA/$SLUG/$FILE.lean" > "$IN/build.log" 2>&1
+          echo $? > "$IN/build.code"
+          set -e
+          sudo pkill -9 -u judge || true
+          if pgrep -u judge; then echo "judge processes survived"; exit 1; fi
+          sudo chown -R root:root "$J/out" && sudo chmod -R a-w,a+rX "$J/out"
+          # the output must be exactly one regular file at the expected place, nothing else
+          got=$(cd "$J/out" && find . -mindepth 1 -printf '%y %p\n' | sort)
+          want=$(printf 'd ./Problems\nd ./Problems/%s\nd ./Problems/%s/%s\nf ./Problems/%s/%s/%s.olean\n' "$AREA" "$AREA" "$SLUG" "$AREA" "$SLUG" "$FILE" | sort)
+          if [[ "$(cat $IN/build.code)" == 0 && "$got" != "$want" ]]; then
+            echo "unexpected output:"; echo "$got"; echo 99 > "$IN/build.code"
+          fi
+          # Lean finds every Problems.* module under the first search-path folder holding `Problems`,
+          # so the checker reads this sealed folder first: put the base-built statement beside it.
+          sudo cp "$GITHUB_WORKSPACE/.lake/build/lib/lean/Problems/$AREA/$SLUG/Statement.olean" "$LEAF/"
+          sudo chown -R root:root "$J/out" && sudo chmod -R a-w,a+rX "$J/out"
+          tail -c 20000 "$IN/build.log" | head -100 || true
+
+      - name: Judge (the checker from main, on the compiled result)
+        id: judge
+        if: steps.guard.outputs.kind == 'proof' || steps.guard.outputs.kind == 'disproof'
+        env: {AREA: "${{ steps.guard.outputs.area }}", SLUG: "${{ steps.guard.outputs.slug }}", KIND: "${{ steps.guard.outputs.kind }}"}
+        run: |
+          set -uo pipefail
+          export PATH=/usr/bin:/bin
+          IN="$RUNNER_TEMP/in"
+          if [[ "$(cat $IN/build.code)" == 99 ]]; then
+            echo "REJECTED (output): the compile wrote something other than its one .olean" > "$IN/verdict.txt"
+          elif [[ "$(cat $IN/build.code)" != 0 ]]; then
+            echo "REJECTED (does-not-compile): see the build log in the verify run" > "$IN/verdict.txt"
+            grep -E 'error' "$IN/build.log" | head -5 | cut -c1-300 >> "$IN/verdict.txt" || true
+          else
+            env -i PATH=/usr/bin:/bin HOME="$HOME" LEAN_PATH="/opt/judge/out:$(cat $IN/lean_path)" \
+              timeout 1500 "$LEAN_BIN" --run Check.lean "Problems.$AREA.$SLUG" "$SLUG" "$KIND" > "$IN/check.txt" 2>&1
+            cat "$IN/check.txt"
+            tail -1 "$IN/check.txt" > "$IN/verdict.txt"
+          fi
+          first=$(head -1 "$IN/verdict.txt")
+          if [[ "$first" == "ACCEPTED $SLUG $KIND" ]]; then v=ACCEPTED
+          elif [[ "$first" =~ ^REJECTED ]]; then v=REJECTED
+          else v=FAULT; fi
+          echo "verdict=$v" >> "$GITHUB_OUTPUT"
+          echo "VERDICT: $v"
+
+      - name: Keep the verdict text for the report job
+        if: always()
+        run: |
+          export PATH=/usr/bin:/bin
+          mkdir -p "$RUNNER_TEMP/out"
+          f="$RUNNER_TEMP/in/verdict.txt"
+          [[ -f "$f" ]] && head -c 3000 "$f" | tr -d '`' > "$RUNNER_TEMP/out/verdict.txt" || echo "no verdict" > "$RUNNER_TEMP/out/verdict.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: verdict, path: "${{ runner.temp }}/out/verdict.txt", retention-days: 7}
+
+  # A fresh runner that never saw outside code. It reads only the check job's fixed-pattern
+  # outputs and the verdict text (shown inside a code block), comments, and merges on ACCEPTED.
+  report:
+    needs: check
+    if: always() && needs.check.outputs.kind != 'none' && needs.check.outputs.kind != ''
+    runs-on: ubuntu-24.04
+    permissions: {contents: write, pull-requests: write, issues: write, actions: write}
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      KIND: ${{ needs.check.outputs.kind }}
+      VERDICT: ${{ needs.check.outputs.verdict }}
+      AUTO_MERGE: ${{ vars.AUTO_MERGE }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {name: verdict, path: v}
+      - name: Comment, label, merge
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          case "$KIND/$VERDICT" in
+            proof/ACCEPTED|disproof/ACCEPTED) head="✅ **ACCEPTED**: the Lean kernel checked this $KIND.";;
+            refused/*) head="❌ **REFUSED** before building. Fix every line below and push again.";;
+            */REJECTED) head="❌ **REJECTED** by the checker.";;
+            *) head="⚠️ **FAULT**: the checker could not judge this run. This says nothing about the proof; a maintainer will rerun it.";;
+          esac
+          { echo "$head"; echo; echo '```'; cat v/verdict.txt; echo '```'; echo; echo "Checked commit \`$HEAD_SHA\`. Rules: CONTRIBUTING.md."; } > body.md
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@body.md --silent
+          if [[ "$VERDICT" == ACCEPTED ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" -f "labels[]=checked" --silent
+            if [[ "$AUTO_MERGE" == true ]]; then
+              # sha pins the merge to exactly the commit that was checked
+              gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$PR/merge" -f merge_method=squash -f sha="$HEAD_SHA" --silent
+              # a merge by this token starts no workflow by itself: start the site and the main re-check
+              gh workflow run pages.yml -R "$GITHUB_REPOSITORY" --ref main
+              gh workflow run build.yml -R "$GITHUB_REPOSITORY" --ref main
+            fi
+          fi

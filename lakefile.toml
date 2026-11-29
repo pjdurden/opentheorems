@@ -4,7 +4,8 @@ defaultTargets = ["Problems"]
 [[require]]
 name = "mathlib"
 git = "https://github.com/leanprover-community/mathlib4"
-rev = "v4.36.0"
+# pinned to the commit of the v4.36.0 tag; lean-toolchain must match it. Never `lake update`.
+rev = "fc4f59e577feb1a4956671bc04ac18aaaf8cd842"
 
 [[lean_lib]]
 name = "Problems"
